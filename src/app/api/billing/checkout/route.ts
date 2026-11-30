@@ -9,6 +9,7 @@ import {
   resolvePriceIdByLookupKey,
 } from '@/lib/stripe';
 import { STRIPE_PRICE_LOOKUP_KEYS, type BillingInterval } from '@/lib/pricing';
+import { activity, errorField, hostField } from '@/lib/activity';
 
 const checkoutSchema = z.object({
   interval: z.enum(['annual', 'monthly']),
@@ -95,9 +96,26 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    activity({
+      event: 'billing.checkout_started',
+      title: `Host opened checkout (${interval})`,
+      emoji: ':shopping_trolley:',
+      fields: [hostField(user)],
+      env:
+        !session.livemode && process.env.VERCEL_ENV === 'production'
+          ? 'sandbox'
+          : undefined,
+    });
+
     return NextResponse.json({ url: session.url });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'billing.checkout_failed',
+      title: 'Opening checkout failed',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

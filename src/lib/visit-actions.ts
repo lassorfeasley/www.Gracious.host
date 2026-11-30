@@ -6,6 +6,17 @@ import {
   notifyVisitDeclined,
   notifyVisitCancelled,
 } from '@/lib/email/notifications';
+import { activity, guestField, homeField, nightsField } from '@/lib/activity';
+import type { VisitWithDetails } from '@/types/database';
+
+/** What the activity feed shows about a visit: home, guest first name, length. */
+function visitFields(visit: VisitWithDetails) {
+  return [
+    homeField(visit.property?.name),
+    guestField(visit.guest_first_name ?? visit.guest?.name),
+    nightsField(visit.dates?.check_in, visit.dates?.check_out),
+  ];
+}
 
 /**
  * Single source of truth for the approve / decline / cancel transitions on a
@@ -69,6 +80,13 @@ export async function approveVisit(
   if (!updated) return { ok: false, reason: 'not_pending' };
 
   notifyVisitApproved(visitId).catch(console.error);
+  activity({
+    event: 'visit.approved',
+    title: 'Host approved a stay request',
+    emoji: ':white_check_mark:',
+    level: 'success',
+    fields: visitFields(visit),
+  });
   return { ok: true, status: 'approved' };
 }
 
@@ -103,6 +121,12 @@ export async function declineVisit(
   if (!updated) return { ok: false, reason: 'not_pending' };
 
   notifyVisitDeclined(visitId, options.declineMessage).catch(console.error);
+  activity({
+    event: 'visit.declined',
+    title: 'Host declined a stay request',
+    emoji: ':no_entry_sign:',
+    fields: visitFields(visit),
+  });
   return { ok: true, status: 'declined' };
 }
 
@@ -142,5 +166,15 @@ export async function cancelVisit(
   notifyVisitCancelled(visitId, isGuest ? 'guest' : 'owner').catch(
     console.error
   );
+  activity({
+    event: 'visit.cancelled',
+    title: isGuest ? 'Guest cancelled a stay' : 'Host cancelled a stay',
+    emoji: ':wastebasket:',
+    level: 'warning',
+    fields: [
+      ...visitFields(visit),
+      { label: 'Was', value: visit.status === 'requested' ? 'a request' : 'approved' },
+    ],
+  });
   return { ok: true, status: 'cancelled' };
 }

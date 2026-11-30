@@ -2,6 +2,7 @@ import { after } from 'next/server';
 import { render } from '@react-email/components';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { deliverRendered, fromAddressAs } from '@/lib/email/send';
+import { activity, errorField } from '@/lib/activity';
 
 const TABLE = 'email_outbox';
 /** Rows handled per claim batch; keeps each delivery pass well under timeouts. */
@@ -189,6 +190,18 @@ export async function drainEmailOutbox(): Promise<DrainResult> {
         console.error(
           `[outbox] message ${row.id} failed permanently after ${row.attempts} attempts: ${message}`
         );
+        // No recipient or subject: either can name a guest.
+        activity({
+          event: 'email.failed',
+          title: 'Email gave up after retries',
+          emoji: ':mailbox_with_no_mail:',
+          level: 'error',
+          fields: [
+            { label: 'Outbox id', value: row.id, style: 'code' },
+            { label: 'Attempts', value: row.attempts },
+            errorField(err),
+          ],
+        });
       } else {
         result.retried++;
       }

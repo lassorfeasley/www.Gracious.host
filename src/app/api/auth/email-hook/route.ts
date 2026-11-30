@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Webhook } from 'standardwebhooks';
 import { sendEmail, appUrl } from '@/lib/email/send';
+import { activity, errorField, hostField } from '@/lib/activity';
 import AuthConfirmSignupEmail from '../../../../../emails/auth-confirm-signup';
 import AuthMagicLinkEmail from '../../../../../emails/auth-magic-link';
 import AuthRecoveryEmail from '../../../../../emails/auth-recovery';
@@ -9,7 +10,10 @@ import AuthRecoveryEmail from '../../../../../emails/auth-recovery';
 export const runtime = 'nodejs';
 
 interface SupabaseEmailHookPayload {
-  user: { email: string };
+  user: {
+    email: string;
+    user_metadata?: { first_name?: string | null; last_name?: string | null };
+  };
   email_data: {
     token: string;
     token_hash: string;
@@ -118,11 +122,34 @@ export async function POST(request: NextRequest) {
 
     await sendEmail({ to: user.email, subject, react });
 
+    // Only the host signup page calls signUp(); invited guests get sign-in
+    // links minted server-side, which never reach this hook.
+    if (emailData.email_action_type === 'signup') {
+      const meta = user.user_metadata ?? {};
+      const name = [meta.first_name, meta.last_name].filter(Boolean).join(' ');
+      activity({
+        event: 'account.signed_up',
+        title: 'New host signed up',
+        emoji: ':wave:',
+        level: 'success',
+        fields: [hostField({ name, email: user.email })],
+      });
+    }
+
     // Supabase's hook client requires a JSON body; a bare 200 is reported
     // back to the auth API as "Invalid Content-Type".
     return NextResponse.json({});
   } catch (err) {
     console.error('[auth-hook] failed to send email:', err);
+    activity({
+      event: 'auth.email_failed',
+      title: 'Sign-in or signup email failed to send',
+      level: 'error',
+      fields: [
+        { label: 'Kind', value: payload.email_data?.email_action_type, style: 'code' },
+        errorField(err),
+      ],
+    });
     return NextResponse.json(
       { error: { http_code: 500, message: 'Failed to send email' } },
       { status: 500 }

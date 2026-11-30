@@ -5,6 +5,14 @@ import { hostVisitSchema } from '@/lib/validations';
 import { checkRoomConflicts } from '@/lib/visits';
 import { notifyVisitApproved } from '@/lib/email/notifications';
 import type { Room } from '@/types/database';
+import {
+  activity,
+  errorField,
+  guestField,
+  homeField,
+  hostField,
+  nightsField,
+} from '@/lib/activity';
 
 export async function POST(request: NextRequest) {
   try {
@@ -128,9 +136,35 @@ export async function POST(request: NextRequest) {
       notifyVisitApproved(visit.id).catch(console.error);
     }
 
+    const { data: home } = await admin
+      .from('properties')
+      .select('name')
+      .eq('id', data.property_id)
+      .maybeSingle();
+    activity({
+      event: 'visit.added_by_host',
+      title: 'Host added a stay',
+      emoji: ':house_with_garden:',
+      level: 'success',
+      fields: [
+        hostField(user),
+        homeField(home?.name),
+        guestField(data.guest_first_name),
+        nightsField(data.check_in, data.check_out),
+        { label: 'Party', value: data.party_size },
+        { label: 'Guest emailed', value: data.notify_guest && guestEmail ? 'yes' : 'no' },
+      ],
+    });
+
     return NextResponse.json({ visit });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'visit.add_failed',
+      title: 'Adding a stay failed',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

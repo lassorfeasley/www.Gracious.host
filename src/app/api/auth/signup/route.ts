@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { signupSchema } from '@/lib/validations';
+import { activity, hostField } from '@/lib/activity';
 
 /**
  * Fallback signup: creates auth user + profile via service role.
@@ -45,6 +46,17 @@ export async function POST(request: NextRequest) {
     if (profileError) {
       return NextResponse.json({ error: profileError.message }, { status: 500 });
     }
+
+    activity({
+      event: 'account.signed_up',
+      title: 'New host signed up',
+      emoji: ':wave:',
+      level: 'success',
+      fields: [
+        hostField({ name: [first_name, last_name].filter(Boolean).join(' '), email }),
+        { label: 'Path', value: 'fallback signup route' },
+      ],
+    });
 
     return NextResponse.json({ userId: data.user.id });
   } catch (err) {

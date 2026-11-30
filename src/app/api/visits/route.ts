@@ -19,6 +19,13 @@ import {
   notifyVisitRequested,
 } from '@/lib/email/notifications';
 import { upsertUserProfile } from '@/lib/auth';
+import {
+  activity,
+  errorField,
+  guestField,
+  homeField,
+  nightsField,
+} from '@/lib/activity';
 
 export async function POST(request: NextRequest) {
   try {
@@ -142,9 +149,34 @@ export async function POST(request: NextRequest) {
       notifyVisitConfirmed(visit.id).catch(console.error);
     }
 
+    activity({
+      event: needsApproval ? 'visit.requested' : 'visit.booked',
+      title: needsApproval
+        ? 'Guest requested a stay'
+        : 'Guest booked a stay (no approval needed)',
+      emoji: needsApproval ? ':raising_hand:' : ':house_with_garden:',
+      level: 'success',
+      fields: [
+        homeField(invitation.property?.name),
+        guestField(
+          data.guest_first_name ??
+            invitation.guest_first_name ??
+            (authUser.user_metadata?.first_name as string | undefined)
+        ),
+        nightsField(data.check_in, data.check_out),
+        { label: 'Party', value: data.party_size },
+      ],
+    });
+
     return NextResponse.json({ visit, status: initialStatus });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'visit.request_failed',
+      title: 'A guest\'s stay request failed',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

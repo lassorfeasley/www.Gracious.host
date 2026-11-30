@@ -11,6 +11,14 @@ import {
   type VisitActionResult,
 } from '@/lib/visit-actions';
 import type { Room } from '@/types/database';
+import {
+  activity,
+  errorField,
+  guestField,
+  homeField,
+  hostField,
+  nightsField,
+} from '@/lib/activity';
 
 function actionFailureResponse(
   result: Extract<VisitActionResult, { ok: false }>
@@ -150,6 +158,19 @@ export async function PATCH(
         notifyVisitApproved(id).catch(console.error);
       }
 
+      activity({
+        event: 'visit.changed',
+        title: 'Host changed a stay',
+        emoji: ':pencil2:',
+        fields: [
+          hostField(user),
+          homeField(visit.property?.name),
+          guestField(visit.guest_first_name ?? visit.guest?.name),
+          nightsField(data.check_in, data.check_out),
+          { label: 'Party', value: data.party_size },
+        ],
+      });
+
       const updated = await getVisitWithDetails(id);
       return NextResponse.json({ visit: updated });
     }
@@ -157,6 +178,12 @@ export async function PATCH(
     return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'visit.update_failed',
+      title: 'Updating a stay failed',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

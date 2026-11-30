@@ -26,6 +26,7 @@ import {
   INVITE_HOST_NUDGE_LOG_TYPE,
 } from '@/lib/invite-reminders';
 import type { NotificationPrefs } from '@/types/database';
+import { activity, errorField } from '@/lib/activity';
 
 // Fallback timezone for properties that haven't set one.
 const DEFAULT_TIMEZONE = 'America/Denver';
@@ -41,6 +42,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  try {
+    return await sendReminders();
+  } catch (err) {
+    console.error('[cron/reminders] failed', err);
+    activity({
+      event: 'cron.failed',
+      title: 'Reminders cron failed',
+      level: 'error',
+      fields: [{ label: 'Job', value: 'reminders', style: 'code' }, errorField(err)],
+    });
+    return NextResponse.json({ error: 'Reminders failed' }, { status: 500 });
+  }
+}
+
+async function sendReminders() {
   const admin = createAdminClient();
   const now = new Date();
 
