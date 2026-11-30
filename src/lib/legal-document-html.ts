@@ -1,4 +1,6 @@
-import DOMPurify from 'isomorphic-dompurify';
+// sanitize-html parses with htmlparser2, so it needs no DOM. isomorphic-dompurify
+// pulled jsdom into the server bundle, which crashed /privacy and /terms on Vercel.
+import sanitizeHtml from 'sanitize-html';
 
 const ALLOWED_TAGS = [
   'p',
@@ -18,6 +20,7 @@ const ALLOWED_TAGS = [
 ];
 
 const ALLOWED_ATTR = ['href', 'target', 'rel'];
+const ALLOWED_ATTRIBUTES = { a: ALLOWED_ATTR };
 
 export function isHtmlBody(body: string): boolean {
   return /<\/?[a-z][\s\S]*>/i.test(body);
@@ -40,9 +43,10 @@ export function plainTextToLegalHtml(body: string): string {
 }
 
 export function sanitizeLegalHtml(html: string): string {
-  return DOMPurify.sanitize(html, {
-    ALLOWED_TAGS,
-    ALLOWED_ATTR,
+  return sanitizeHtml(html, {
+    allowedTags: ALLOWED_TAGS,
+    allowedAttributes: ALLOWED_ATTRIBUTES,
+    allowedSchemes: ['http', 'https', 'mailto', 'tel'],
   });
 }
 
