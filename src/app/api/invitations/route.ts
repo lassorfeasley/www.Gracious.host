@@ -15,6 +15,32 @@ import {
   toLimitReachedPayload,
 } from '@/lib/billing';
 import type { Room } from '@/types/database';
+import {
+  activity,
+  errorField,
+  guestField,
+  homeField,
+  hostField,
+  nightsField,
+} from '@/lib/activity';
+
+const INVITATION_TYPES: Record<string, string> = {
+  standing: 'Open invitation',
+  date_offer: 'Specific dates',
+  prix_fixe: 'Fixed stay',
+};
+
+async function propertyName(
+  admin: ReturnType<typeof createAdminClient>,
+  propertyId: string
+): Promise<string | null> {
+  const { data } = await admin
+    .from('properties')
+    .select('name')
+    .eq('id', propertyId)
+    .maybeSingle();
+  return data?.name ?? null;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -77,6 +103,17 @@ export async function POST(request: NextRequest) {
       await assertCanSendInvitation(ownerId);
     } catch (err) {
       if (err instanceof InvitationLimitReachedError) {
+        activity({
+          event: 'billing.limit_reached',
+          title: 'Host hit the invitation limit',
+          emoji: ':no_entry:',
+          level: 'warning',
+          fields: [
+            hostField(user),
+            { label: 'Plan', value: err.plan },
+            { label: 'Used', value: err.used },
+          ],
+        });
         return NextResponse.json(toLimitReachedPayload(err), { status: 402 });
       }
       throw err;
@@ -122,8 +159,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const homeName = await propertyName(admin, property_id);
+
     if (preApproved && window) {
       return bookPreApprovedVisit({
+        host: user,
+        homeName,
         admin,
         invitationId: invitation.id,
         propertyId: property_id,
@@ -150,14 +191,37 @@ export async function POST(request: NextRequest) {
       console.error(err);
     }
 
+    activity({
+      event: 'invitation.sent',
+      title: 'Invitation sent',
+      emoji: ':envelope_with_arrow:',
+      level: 'success',
+      fields: [
+        hostField(user),
+        homeField(homeName),
+        guestField(data.guest_first_name),
+        { label: 'Type', value: INVITATION_TYPES[data.type] ?? data.type },
+        data.whole_home && { label: 'Offer', value: 'Entire home' },
+        !emailSent && { label: 'Email', value: 'failed to send', style: 'bold' },
+      ],
+    });
+
     return NextResponse.json({ invitation, emailSent, emailError });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'invitation.failed',
+      title: 'Sending an invitation failed',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
 interface PreApprovedVisitArgs {
+  host: { name: string | null; email: string };
+  homeName: string | null;
   admin: ReturnType<typeof createAdminClient>;
   invitationId: string;
   propertyId: string;
@@ -179,6 +243,8 @@ interface PreApprovedVisitArgs {
  */
 async function bookPreApprovedVisit(args: PreApprovedVisitArgs) {
   const {
+    host,
+    homeName,
     admin,
     invitationId,
     propertyId,
@@ -283,6 +349,20 @@ async function bookPreApprovedVisit(args: PreApprovedVisitArgs) {
   notifyVisitApproved(visit.id).catch(console.error);
   notifyVisitConfirmed(visit.id).catch(console.error);
 
+  activity({
+    event: 'visit.added_by_host',
+    title: 'Host booked a stay for a guest',
+    emoji: ':house_with_garden:',
+    level: 'success',
+    fields: [
+      hostField(host),
+      homeField(homeName),
+      guestField(guestFirstName),
+      nightsField(checkIn, checkOut),
+      { label: 'Party', value: partySize },
+    ],
+  });
+
   return NextResponse.json({ invitation_id: invitationId, visit, preApproved: true });
 }
 
@@ -316,6 +396,16 @@ export async function PATCH(request: NextRequest) {
         .from('invitations')
         .update({ status: 'revoked' })
         .eq('id', invitation_id);
+      activity({
+        event: 'invitation.revoked',
+        title: 'Invitation revoked',
+        emoji: ':x:',
+        fields: [
+          hostField(user),
+          homeField(await propertyName(admin, invitation.property_id)),
+          guestField(invitation.guest_first_name),
+        ],
+      });
     }
 
     return NextResponse.json({ success: true });

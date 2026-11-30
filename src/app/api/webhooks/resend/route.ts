@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Webhook } from 'standardwebhooks';
 import { suppressEmail } from '@/lib/email/suppression';
+import { activity, errorField } from '@/lib/activity';
 
 // Node runtime: Svix signature verification needs full Node crypto APIs.
 export const runtime = 'nodejs';
@@ -82,6 +83,17 @@ export async function POST(request: NextRequest) {
               detail: event.data?.bounce?.message ?? null,
             });
           }
+          // Recipients may be guests, so only a count, never an address.
+          activity({
+            event: 'email.bounced',
+            title: 'Email bounced, address suppressed',
+            emoji: ':leftwards_arrow_with_hook:',
+            level: 'warning',
+            fields: [
+              { label: 'Recipients', value: recipients.length },
+              { label: 'Bounce', value: [event.data?.bounce?.type, event.data?.bounce?.subType].filter(Boolean).join(' / ') },
+            ],
+          });
         }
         break;
       }
@@ -91,6 +103,13 @@ export async function POST(request: NextRequest) {
             providerMessageId: emailId,
           });
         }
+        activity({
+          event: 'email.complained',
+          title: 'Someone marked a Gracious email as spam',
+          emoji: ':rotating_light:',
+          level: 'warning',
+          fields: [{ label: 'Recipients', value: recipients.length }],
+        });
         break;
       }
       default:
@@ -101,6 +120,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ received: true });
   } catch (err) {
     console.error('[resend-webhook] failed to process event:', err);
+    activity({
+      event: 'email.webhook_failed',
+      title: 'Resend webhook failed',
+      level: 'error',
+      fields: [{ label: 'Event', value: event.type, style: 'code' }, errorField(err)],
+    });
     return NextResponse.json({ error: 'Processing failed' }, { status: 500 });
   }
 }

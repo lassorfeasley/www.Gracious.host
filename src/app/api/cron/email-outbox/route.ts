@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { drainEmailOutbox } from '@/lib/email/outbox';
+import { activity, errorField } from '@/lib/activity';
 
 /** Hard cap on batches per invocation so we never approach the function timeout. */
 const MAX_ROUNDS = 20;
@@ -28,12 +29,27 @@ export async function GET(request: NextRequest) {
   let failed = 0;
   let rounds = 0;
 
-  for (; rounds < MAX_ROUNDS; rounds++) {
-    const result = await drainEmailOutbox();
-    sent += result.sent;
-    retried += result.retried;
-    failed += result.failed;
-    if (result.claimed === 0) break;
+  try {
+    for (; rounds < MAX_ROUNDS; rounds++) {
+      const result = await drainEmailOutbox();
+      sent += result.sent;
+      retried += result.retried;
+      failed += result.failed;
+      if (result.claimed === 0) break;
+    }
+  } catch (err) {
+    console.error('[cron/email-outbox] failed', err);
+    activity({
+      event: 'cron.failed',
+      title: 'Email outbox cron failed',
+      level: 'error',
+      fields: [
+        { label: 'Job', value: 'email-outbox', style: 'code' },
+        { label: 'Sent before failing', value: sent },
+        errorField(err),
+      ],
+    });
+    return NextResponse.json({ error: 'Outbox drain failed' }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, sent, retried, failed, rounds });

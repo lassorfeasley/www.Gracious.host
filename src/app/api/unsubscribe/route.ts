@@ -5,6 +5,7 @@ import {
   applyCategorySubscription,
   normalizePrefs,
 } from '@/lib/notification-prefs';
+import { activity } from '@/lib/activity';
 
 export const runtime = 'nodejs';
 
@@ -63,6 +64,14 @@ export async function POST(request: NextRequest) {
   if (error) {
     return NextResponse.json({ error: 'Could not update preferences' }, { status: 500 });
   }
+
+  // The recipient may be a guest, so the category is all we report.
+  activity({
+    event: subscribed ? 'email.resubscribed' : 'email.unsubscribed',
+    title: subscribed ? 'Someone re-subscribed to emails' : 'Someone unsubscribed from emails',
+    emoji: subscribed ? ':bell:' : ':no_bell:',
+    fields: [{ label: 'Category', value: parsed.category, style: 'code' }],
+  });
 
   return NextResponse.json({ ok: true, category: parsed.category, subscribed });
 }

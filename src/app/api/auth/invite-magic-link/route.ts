@@ -3,6 +3,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 import { buildAuthenticatedInviteUrl } from '@/lib/auth-links';
 import { sendEmail } from '@/lib/email/send';
 import SignInLinkEmail from '../../../../../emails/sign-in-link';
+import { activity, errorField } from '@/lib/activity';
 
 /**
  * Emails an invited guest a one-click, token_hash sign-in link (→ /auth/confirm
@@ -54,6 +55,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error(err);
+    activity({
+      event: 'auth.sign_in_link_failed',
+      title: 'A guest\'s sign-in link failed to send',
+      level: 'error',
+      fields: [errorField(err)],
+    });
     return NextResponse.json(
       { error: 'Could not send sign-in link' },
       { status: 500 }
